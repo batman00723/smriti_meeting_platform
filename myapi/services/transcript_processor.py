@@ -1,7 +1,7 @@
 from myapi.agent.graph import build_graph
+from myapi.agent.nodes import db_task
 import logging
 from myapi.models import User, Organisation, Meeting, Customer
-from asgiref.sync import sync_to_async
 
 
 meeting_agent = build_graph()
@@ -36,13 +36,13 @@ async def process_transcript(transcript: str, user, customer, meeting: Meeting):
     try:
         final_state = await meeting_agent.ainvoke(initial_state, config= config)
         meeting.status = Meeting.Status.COMPLETED
-        await sync_to_async(meeting.save, thread_sensitive=False)(update_fields=['status'])
+        await db_task(meeting.save)(update_fields=['status'])
 
         return final_state.get("status")
 
     except Exception as e:
         meeting.status = Meeting.Status.FAILED
-        await sync_to_async(meeting.save, thread_sensitive=False)(update_fields=['status'])
+        await db_task(meeting.save)(update_fields=['status'])
         logger.error(f"Transcript processing failed: {e}", exc_info= True)
         raise
 

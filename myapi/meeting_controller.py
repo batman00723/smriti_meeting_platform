@@ -31,20 +31,10 @@ class EditReportSchema(Schema):
 # duplicates and also its faster than list operations as .discard has time complexity has O(1) nd list has O(n).
 BACKGROUND_TASKS = set()
 
-# 
-from django.db import close_old_connections
-
-# Wraps the coroutine to safely release the database connection when done
-async def _run_and_clean_up(coro):
-    try:
-        await coro
-    finally:
-        # Crucial for background tasks: manually tell Django to release the DB connection
-        close_old_connections()
-
 def schedule_background_task(coro):
-    # schedule the corotuine on python evven loop wrapped in our cleanup function
-    task = asyncio.create_task(_run_and_clean_up(coro))
+    # DB cleanup happens inside each worker thread via `db_task` in myapi/agent/nodes.py
+    # (calling close_old_connections() here only ran on the event loop thread and missed worker threads).
+    task = asyncio.create_task(coro)
 
     # put the task in the set to tell python garbage ccollector that this task is still in use and not to remove it from memory
     BACKGROUND_TASKS.add(task)

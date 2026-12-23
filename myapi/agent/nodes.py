@@ -9,10 +9,11 @@ from pathlib import Path
 import json
 from myapi.email_service.email_service import send_email
 import datetime
-from django.db import transaction
+from django.db import connection, transaction
 from myapi.services.rag_services import RAGService
 from django.contrib.postgres.search import SearchVector
 from asgiref.sync import sync_to_async
+import functools
 import logging 
 
 llm= ReportLLMService()
@@ -20,7 +21,32 @@ llm= ReportLLMService()
 rag_service = RAGService()
 
                                                                                                                                                             
-logger = logging.getLogger(__name__) 
+logger = logging.getLogger(__name__)
+
+
+# Note: Why this `db_task` decorator exists:
+# 1. Background LangGraph jobs run outside normal HTTP requests, so Django's
+#    automatic request-end DB cleanup never runs for them.
+# 2. Using `sync_to_async(thread_sensitive=False)` sends each DB call to a
+#    background worker thread. In Django, every thread gets its OWN separate
+#    PostgreSQL connection (think: each worker holds its own phone line to Supabase).
+# 3. Calling `close_old_connections()` from the main async event loop only checks
+#    the main thread — it NEVER closes connections opened by worker threads.
+#    And when `conn_max_age` was > 0, `close_old_connections()` also kept any
+#    connection younger than `conn_max_age` open instead of closing it right away.
+# 4. Because `connection.close()` sits inside `finally:` here, it runs on the
+#    EXACT same worker thread that opened the connection and hangs it up
+#    immediately when the DB function finishes (whether it succeeds or crashes),
+#    preventing idle connections from piling up and hitting Supabase's
+#    15-connection limit in session mode.
+def db_task(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            connection.close()
+    return sync_to_async(wrapper, thread_sensitive=False)
 
 
 AGENT_1_PROMPT = load_prompt("agent_1.md")
@@ -98,9 +124,10 @@ async def historical_report_node(state: MeetingState):
         #here we are fetching the past meetings by flter by current customer id and organisation id but we are 
         # exculding the current meeting by the .exclude and then oredring them by created at 
 
-        # We use sync_to_async here because async for on Django querysets uses CurrentThreadExecutor
-        # which breaks inside asyncio.create_task background tasks
-        @sync_to_async(thread_sensitive=False)
+        # We use db_task here because async for on Django querysets uses CurrentThreadExecutor
+        # which breaks inside asyncio.create_task background tasks, and db_task closes the
+        # worker thread's DB connection immediately in `finally:` when done.
+        @db_task
         def _fetch_previous():
             return list(
                 MeetingAnalysis.objects
@@ -274,7 +301,7 @@ async def save_to_db_node(state: MeetingState):
 
     logger.info("Saving Reports")
 
-    @sync_to_async(thread_sensitive=False)
+    @db_task
     def _save():
         with transaction.atomic():
 
@@ -323,9 +350,10 @@ async def save_to_db_node(state: MeetingState):
 async def send_report_to_mail(state: MeetingState):
 
     # Fetch the current salesperson object from the current salesperson id in state from the User Table
-    # Using sync_to_async because aget() also uses CurrentThreadExecutor which crashes in background tasks
+    # Using db_task because aget() also uses CurrentThreadExecutor which crashes in background tasks,
+    # and db_task closes the worker thread's DB connection right after the query finishes.
 
-    @sync_to_async(thread_sensitive=False)
+    @db_task
     def _get_salesperson():
         return User.objects.get(id=state["salesperson_id"])
 
@@ -346,7 +374,7 @@ async def send_report_to_mail(state: MeetingState):
 async def generate_embeddings_node(state: MeetingState):
     logger.info("Generating RAG Embeddings...")
     
-    @sync_to_async(thread_sensitive=False)
+    @db_task
     def _generate():
         customer = Customer.objects.get(id=state["customer_id"])
         meeting = Meeting.objects.get(id=state["meeting_id"])
