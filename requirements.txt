@@ -34,3 +34,4 @@ datasets
 ragas
 httpx
 uvicorn
+tokenizers<1
