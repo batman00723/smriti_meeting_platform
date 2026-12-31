@@ -99,7 +99,8 @@ async def retrieve_and_generate(user_query: str, user, session_id: str = None, c
     # Message history in the prompt 
     # fetch the last 3 message turns (3 ai message with respective 3 human queries) from the ChatTurn Table and filer it by session id as we already made it 
     # in the start of this function. 
-    recent_turns = [chat async for chat in ChatTurn.objects.filter(session=session).order_by('created_at')[:3]]
+    recent_turns = [chat async for chat in ChatTurn.objects.filter(session=session).order_by('-created_at')[:3]]
+    recent_turns.reverse()  # newest 3 were fetched, the LLM needs them oldest first
 
 
     history_messages = []
