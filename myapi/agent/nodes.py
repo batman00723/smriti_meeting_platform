@@ -56,8 +56,16 @@ AGENT_3_PROMPT = load_prompt("agent_3.md")
 
 TEMPLATE_DIR = Path(__file__).parent.parent / "templates"
 
+# autoescape=True protects the report from XSS (someone else's script running in our page).
+# The values we put in the template come from the transcript through the LLM, so we cannot trust them.
+# Example: a transcript can contain <script>...</script>. Jinja has autoescape off by default, so that
+# script would go into the report as real code and could steal the login token of whoever opens it.
+# With autoescape on, < becomes &lt; and > becomes &gt;, so the browser only shows it as text.
+# The HTML of report_template.html itself is not changed, only the values inside {{ }}.
+# Do not use the "| safe" filter in the template for these values, it switches this protection off.
 env = Environment(
-    loader=FileSystemLoader(TEMPLATE_DIR)
+    loader=FileSystemLoader(TEMPLATE_DIR),
+    autoescape=True
 )
 
 
