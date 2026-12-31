@@ -26,7 +26,15 @@ async def retrieve_and_generate(user_query: str, user, session_id: str = None, c
     # is user passed in the session id then use the passed in and if new chat create a new session_id and then return the session_id
     # also in frontend we will use the session id from the drop down menu and dont have to manually selsect it everytime.  
     if session_id:
-        session = await ChatSession.objects.aget(id=session_id)
+        # Owner check: the session_id comes from the request, so anyone could send someone else's id.
+        # We match it with the logged in user (from the JWT), so only the owner's session is found.
+        # For any other session Django raises ChatSession.DoesNotExist and we stop here,
+        # before the old chat turns can reach the LLM.
+        session = await ChatSession.objects.aget(
+            id=session_id,
+            salesperson_id=salesperson_id,
+            organisation_id=org_id,
+        )
     else:
         session = await ChatSession.objects.acreate(organisation_id=org_id, salesperson_id=salesperson_id)
     

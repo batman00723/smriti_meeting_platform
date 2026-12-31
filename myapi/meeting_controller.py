@@ -310,6 +310,11 @@ class ChatController(ControllerBase):
                 "answer": result["answer"],
                 "session_id": result["session_id"]
             }
+        # The session does not exist or belongs to someone else. We send 404 in both cases (not 403),
+        # so nobody can find out that a session id is real.
+        # This must stay above "except Exception", otherwise that one would catch it first.
+        except ChatSession.DoesNotExist:
+            return self.create_response("Chat session not found.", status_code=404)
         except Exception as e:
             logger = logging.getLogger(__name__)
             logger.error(f"Chatbot Error: {str(e)}", exc_info=True)
@@ -323,9 +328,11 @@ class ChatController(ControllerBase):
     async def get_chat_history(self, request, session_id: str):
         
         try:
-            # Securely fetch the session ensuring it belongs to their org
+            # Securely fetch the session ensuring it belongs to the logged in salesperson.
+            # Checking only the organisation is not enough: a colleague could then read this chat.
             session = await ChatSession.objects.aget(
                 id=session_id,
+                salesperson_id=request.user.id,
                 organisation_id=request.user.organisation_id
             )
             # Fetch all turns ordered by creation time
